@@ -21,8 +21,9 @@ class StopViewModel(private val repository: StopRepository) : ViewModel() {
     val collections = repository.collections.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val selectedBlockedApps = repository.selectedBlockedApps.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val activeSession = repository.activeSession.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val sessionReflections = repository.sessionReflections.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     fun addHabit(name: String, type: String) = viewModelScope.launch { if (name.isNotBlank()) repository.addHabit(name, type) }
-    fun addWhy(text: String, stage: String) = viewModelScope.launch { if (text.isNotBlank()) repository.addWhy(text, stage) }
+    fun addWhy(text: String, stage: String, habitId: String?) = viewModelScope.launch { if (text.isNotBlank()) repository.addWhy(text, stage, habitId) }
     fun addActivity(title: String, category: String, minutes: Int?) = viewModelScope.launch { if (title.isNotBlank()) repository.addActivity(title, category, minutes) }
     fun addSupporter(name: String, phone: String, message: String) = viewModelScope.launch { if (name.isNotBlank() && phone.isNotBlank()) repository.addSupporter(name, phone, message) }
     fun complete(id: String) = viewModelScope.launch { repository.complete(id) }
@@ -37,7 +38,7 @@ class StopViewModel(private val repository: StopRepository) : ViewModel() {
         repository.saveBlockedApp(BlockedAppEntity(packageName = packageName, label = label, selected = selected))
     }
     fun startSession(session: CommitmentSessionEntity) = viewModelScope.launch { repository.startSession(session) }
-    fun endSession() = viewModelScope.launch { repository.endSession() }
+    fun endSession(reflection: String? = null, habitId: String? = null) = viewModelScope.launch { repository.endSession(reflection, habitId) }
 
     companion object {
         fun factory(repository: StopRepository) = object : ViewModelProvider.Factory {

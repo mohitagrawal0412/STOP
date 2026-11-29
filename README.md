@@ -8,11 +8,12 @@ STOP is a private, supportive Android self-control companion. It helps people pa
 
 - Manual temptation check-in for digital, physical, or custom habits.
 - Progressive intervention tone, using only reminders the user wrote.
-- Local My Why reminders and activity alternatives, stored in Room.
+- Local My Why reminders can be global or assigned to a specific habit; intervention prefers the current habit's reminder and falls back to a global one. Lists can be filtered by category.
+- Early-session reflections can also be categorized by habit or marked Global · all habits, then filtered in reflection history.
 - A trusted-person list with a user-written message. Calls open the dialer; texts open the SMS app for review. STOP never sends messages or places calls itself.
 - Honest support-action history that records only that an external dialer or messaging app was opened.
 - My Reset imports local audio and video with the Storage Access Framework and photos with Android Photo Picker. It saves persisted URI references in Room, supports favourites and playlists/collections, plays music with Media3 background controls, and previews local photos and videos.
-- Block Apps lets users choose launchable apps, start an explicitly voluntary one-hour session, and see an accessibility overlay pause on selected app window changes. The overlay offers both opening STOP and continuing to the selected app. Sessions persist across process restarts and use monotonic time during the same boot.
+- Block Apps lets users choose launchable apps, start an explicitly voluntary one-hour session, and see an accessibility overlay pause on selected app window changes. Continuing to a selected app opens a one-minute feeling and breathing pause, then saves the categorized reflection locally and launches that app while leaving the session active. Ending a session early uses the same one-minute reflection pause and saves the note before ending. Reflections are viewable and filterable from Block; canceling keeps the session active and does not save the draft.
 - Supportive alcohol-withdrawal notice.
 
 All profile information stays in the app's local Room database. No account, analytics, backend, or network permission is included.

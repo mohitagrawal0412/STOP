@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +52,8 @@ import com.google.common.util.concurrent.MoreExecutors
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import java.util.Locale
+import java.text.DateFormat
+import java.util.Date
 
 private val Ink = Color(0xFF202521)
 private val Muted = Color(0xFF707A72)
@@ -119,6 +122,7 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
     val collections by model.collections.collectAsState()
     val selectedApps by model.selectedBlockedApps.collectAsState()
     val activeSession by model.activeSession.collectAsState()
+    val sessionReflections by model.sessionReflections.collectAsState()
     var tab by remember { mutableStateOf(if (openIntervention) "Today" else "Today") }
     var selectedHabit by remember { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<String?>(null) }
@@ -127,8 +131,12 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
     var blockingEnabled by remember { mutableStateOf(accessibilityServiceEnabled(context)) }
     LaunchedEffect(tab) { if (tab == "Block") while (true) { blockingEnabled = accessibilityServiceEnabled(context); delay(1_000) } }
     val habitName = habits.firstOrNull { it.id == selectedHabit }?.name ?: habits.firstOrNull()?.name
-    val currentWhy = whys.firstOrNull { it.stage == if (attempt >= 5) "FUTURE_SELF" else if (attempt >= 3) "REFLECTIVE" else "GENTLE" }
-        ?: whys.firstOrNull()
+    val currentStage = if (attempt >= 5) "FUTURE_SELF" else if (attempt >= 3) "REFLECTIVE" else "GENTLE"
+    val activeHabitId = selectedHabit ?: habits.firstOrNull()?.id
+    val currentWhy = whys.firstOrNull { it.stage == currentStage && it.habitId == activeHabitId }
+        ?: whys.firstOrNull { it.stage == currentStage && it.habitId == null }
+        ?: whys.firstOrNull { it.stage == currentStage }
+        ?: whys.firstOrNull { it.habitId == null }
     val suggested = activities.filter { it.enabled && it.completedAt == null }.let { list ->
         val enjoyed = list.filter { it.category == "ENJOYMENT" || it.category == "QUICK_ACTIVITY" }
         if (attempt % 2 == 0 && enjoyed.isNotEmpty()) enjoyed else list
@@ -160,14 +168,14 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
                     onSelectHabit = { selectedHabit = it }, onCheckIn = { attempt++; intervention = true },
                     onManage = { dialog = it }, onAdd = { dialog = it })
                 "Block" -> BlockScreen(
-                    apps = remember(context) { launchableApps(context) }, selected = selectedApps,
-                    session = activeSession, context = context, accessibilityEnabled = blockingEnabled,
+                    apps = remember(context) { launchableApps(context) }, selected = selectedApps, habits = habits,
+                    session = activeSession, reflections = sessionReflections, context = context, accessibilityEnabled = blockingEnabled,
                     onToggleApp = { app, enabled -> model.setBlockedApp(app.packageName, app.label, enabled) },
                     onStart = { model.startSession(SessionClock.newOneHourSession(context)) },
-                    onEnd = model::endSession,
+                    onEnd = { feeling, habitId -> model.endSession(feeling, habitId) },
                     onEnableAccessibility = { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 )
-                "My Why" -> WhyScreen(whys, onAdd = { dialog = "why" })
+                "My Why" -> WhyScreen(whys, habits, onAdd = { dialog = "why" })
                 "Reset" -> MyResetScreen(resetMedia, collections, onAddMedia = model::addMedia, onAddCollection = model::addCollection, onFavourite = model::setFavourite, onAssign = model::assignCollection, onDelete = model::deleteMedia)
                 "Redirect" -> RedirectScreen(activities, completed, onAdd = { dialog = "activity" }, onComplete = model::complete, onDelete = model::delete)
                 else -> ConnectScreen(supporters, history, onAdd = { dialog = "supporter" }, onCall = { s ->
@@ -182,7 +190,7 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
     }
     when (dialog) {
         "habit" -> InputDialog("Add a habit", "What would you like support with?", "e.g. social media", listOf("Digital", "Physical", "Custom"), { name, kind -> model.addHabit(name, kind.uppercase()); dialog = null }, { dialog = null })
-        "why" -> InputDialog("Add a reminder", "Use your own words. STOP will never invent personal memories.", "A reason that matters to me…", listOf("Gentle", "Reflective", "Future self"), { text, stage -> model.addWhy(text, stage.uppercase().replace(" ", "_")); dialog = null }, { dialog = null })
+        "why" -> MotivationDialog(habits, onDismiss = { dialog = null }, onSave = { text, stage, habitId -> model.addWhy(text, stage, habitId); dialog = null })
         "activity" -> InputDialog("Add an alternative", "A small option for when an urge shows up.", "Take a short walk", listOf("Priority", "Enjoyment", "Quick activity", "Healthy habit"), { title, category -> model.addActivity(title, category.uppercase().replace(" ", "_"), null); dialog = null }, { dialog = null })
         "supporter" -> SupporterDialog(onSave = { name, phone, message -> model.addSupporter(name, phone, message); dialog = null }, onDismiss = { dialog = null })
     }
@@ -190,10 +198,12 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
 
 @Composable
 private fun BlockScreen(
-    apps: List<LaunchableApp>, selected: List<BlockedAppEntity>, session: CommitmentSessionEntity?, context: Context,
+    apps: List<LaunchableApp>, selected: List<BlockedAppEntity>, habits: List<HabitEntity>, session: CommitmentSessionEntity?, reflections: List<SessionReflectionEntity>, context: Context,
     accessibilityEnabled: Boolean, onToggleApp: (LaunchableApp, Boolean) -> Unit,
-    onStart: () -> Unit, onEnd: () -> Unit, onEnableAccessibility: () -> Unit
+    onStart: () -> Unit, onEnd: (String?, String?) -> Unit, onEnableAccessibility: () -> Unit
 ) {
+    var endDialog by remember { mutableStateOf(false) }
+    var reflectionsOpen by remember { mutableStateOf(false) }
     var remaining by remember(session) { mutableLongStateOf(session?.let { SessionClock.remainingMillis(context, it) } ?: 0L) }
     LaunchedEffect(session) {
         if (session != null) {
@@ -201,12 +211,15 @@ private fun BlockScreen(
                 delay(1_000)
                 remaining = SessionClock.remainingMillis(context, session)
             }
-            onEnd()
+            onEnd(null, null)
         }
     }
     val selectedPackages = selected.mapTo(mutableSetOf()) { it.packageName }
     Column(Modifier.fillMaxSize()) {
         PageHeader("Block apps", "Set a voluntary one-hour pause from apps you choose.")
+        TextButton(onClick = { reflectionsOpen = true }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)) {
+            Text("My reflections · ${reflections.size}", color = Green)
+        }
         Surface(color = Pale, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 13.dp)) {
             Column(Modifier.padding(14.dp)) {
                 Text(if (accessibilityEnabled) "App pause is ready" else "One Android setting to enable", fontWeight = FontWeight.SemiBold, color = Ink)
@@ -221,7 +234,7 @@ private fun BlockScreen(
         if (session != null && remaining > 0L) {
             Text("ONE-HOUR SESSION ACTIVE", color = Green, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.3.sp)
             Text("${String.format(Locale.US, "%02d:%02d", remaining / 60_000, (remaining / 1_000) % 60)} remaining", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
-            OutlinedButton(onClick = onEnd, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) { Text("End session now") }
+            OutlinedButton(onClick = { endDialog = true }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) { Text("End session") }
         } else {
             Text("CHOOSE APPS", color = Muted, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.3.sp)
             Text("${selectedPackages.size} selected · Session length: 1 hour", color = Ink, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp, bottom = 7.dp))
@@ -239,6 +252,117 @@ private fun BlockScreen(
         }
         Text("Phone, emergency, Settings, system UI, and STOP are always left available. App blocking is voluntary and can be bypassed by continuing from the pause screen.", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
     }
+    if (endDialog && session != null && remaining > 0L) SessionEndDialog(habits = habits, onCancel = { endDialog = false }, onFinish = { feeling, habitId ->
+        endDialog = false
+        onEnd(feeling, habitId)
+    })
+    if (reflectionsOpen) ReflectionsDialog(reflections, habits, onDismiss = { reflectionsOpen = false })
+}
+
+@Composable
+private fun SessionEndDialog(habits: List<HabitEntity>, onCancel: () -> Unit, onFinish: (String, String?) -> Unit) {
+    var feeling by remember { mutableStateOf("") }
+    var breathing by remember { mutableStateOf(false) }
+    var secondsLeft by remember { mutableIntStateOf(60) }
+    var selectedHabitId by remember { mutableStateOf<String?>(null) }
+    var categoryMenu by remember { mutableStateOf(false) }
+    LaunchedEffect(breathing) {
+        if (breathing) {
+            while (secondsLeft > 0) {
+                delay(1_000)
+                secondsLeft -= 1
+            }
+            onFinish(feeling.trim(), selectedHabitId)
+        }
+    }
+    val elapsed = 60 - secondsLeft
+    val breathCue = when (elapsed % 10) {
+        in 0..3 -> "Breathe in gently"
+        4 -> "Pause softly"
+        else -> "Breathe out slowly"
+    }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(if (breathing) "Stay with this moment" else "Before you end the session") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(if (breathing) "Notice what you wrote. Let your shoulders soften and follow the breath." else "What are you feeling right now? Put it into a few words, just for yourself.", color = Muted)
+                OutlinedTextField(
+                    value = feeling,
+                    onValueChange = { feeling = it },
+                    enabled = !breathing,
+                    placeholder = { Text("I’m feeling…") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                    maxLines = 4
+                )
+                Box {
+                    OutlinedButton(onClick = { if (!breathing) categoryMenu = true }, enabled = !breathing) {
+                        Text(selectedHabitId?.let { id -> habits.firstOrNull { it.id == id }?.name ?: "Selected habit" } ?: "Global · all habits")
+                    }
+                    DropdownMenu(expanded = categoryMenu, onDismissRequest = { categoryMenu = false }) {
+                        DropdownMenuItem(text = { Text("Global · all habits") }, onClick = { selectedHabitId = null; categoryMenu = false })
+                        habits.filter { it.enabled }.forEach { habit ->
+                            DropdownMenuItem(text = { Text(habit.name) }, onClick = { selectedHabitId = habit.id; categoryMenu = false })
+                        }
+                    }
+                }
+                if (breathing) {
+                    Surface(color = Pale, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(breathCue, color = Green, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                            Text(String.format(Locale.US, "%02d:%02d", secondsLeft / 60, secondsLeft % 60), color = Ink, fontWeight = FontWeight.Bold, fontSize = 32.sp, modifier = Modifier.padding(top = 5.dp))
+                        }
+                    }
+                    Text("This reflection will be saved under ${selectedHabitId?.let { id -> habits.firstOrNull { it.id == id }?.name } ?: "Global · all habits"} on this device.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { if (breathing) onCancel() else breathing = true }, enabled = breathing || feeling.isNotBlank()) {
+                Text(if (breathing) "Cancel pause" else "Start 1-minute pause")
+            }
+        },
+        dismissButton = { TextButton(onClick = onCancel) { Text(if (breathing) "Keep session active" else "Not now") } }
+    )
+}
+
+@Composable
+private fun ReflectionsDialog(reflections: List<SessionReflectionEntity>, habits: List<HabitEntity>, onDismiss: () -> Unit) {
+    var filter by remember { mutableStateOf("ALL") }
+    val visible = when (filter) {
+        "GLOBAL" -> reflections.filter { it.habitId == null }
+        "ALL" -> reflections
+        else -> reflections.filter { it.habitId == filter }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("My reflections") },
+        text = {
+            if (reflections.isEmpty()) Text("After you end a session early, your reflection will appear here. It stays on this device.", color = Muted)
+            else Column {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                    item { FilterChip(selected = filter == "ALL", onClick = { filter = "ALL" }, label = { Text("All") }) }
+                    item { FilterChip(selected = filter == "GLOBAL", onClick = { filter = "GLOBAL" }, label = { Text("Global") }) }
+                    items(habits) { habit -> FilterChip(selected = filter == habit.id, onClick = { filter = habit.id }, label = { Text(habit.name, maxLines = 1) }) }
+                }
+                if (visible.isEmpty()) Text("No reflections in this category yet.", color = Muted, modifier = Modifier.padding(vertical = 12.dp))
+                else LazyColumn(Modifier.heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(visible, key = { it.id }) { entry ->
+                    Surface(color = Pale, shape = RoundedCornerShape(14.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(13.dp)) {
+                            Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(entry.createdAt)), color = Muted, style = MaterialTheme.typography.labelSmall)
+                            Text(entry.habitId?.let { id -> habits.firstOrNull { it.id == id }?.name } ?: "Global · all habits", color = Green, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 3.dp))
+                            Spacer(Modifier.height(5.dp))
+                            Text(entry.feeling, color = Ink, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
 }
 
 @Composable
@@ -309,10 +433,21 @@ private fun InterventionScreen(habit: String?, attempt: Int, why: String?, activ
 }
 
 @Composable
-private fun WhyScreen(items: List<MotivationEntity>, onAdd: () -> Unit) {
+private fun WhyScreen(items: List<MotivationEntity>, habits: List<HabitEntity>, onAdd: () -> Unit) {
+    var filter by remember { mutableStateOf("ALL") }
+    val visible = when (filter) {
+        "GLOBAL" -> items.filter { it.habitId == null }
+        "ALL" -> items
+        else -> items.filter { it.habitId == filter }
+    }
     Column(Modifier.fillMaxSize()) { PageHeader("My Why", "Your words, for the moments you want to remember.")
-        if (items.isEmpty()) EmptyMessage("Nothing here yet. Write a reminder that feels true to you.")
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { items(items, key = { it.id }) { item -> Surface(color = Color.White, shape = RoundedCornerShape(16.dp)) { Column(Modifier.padding(16.dp)) { Text(item.text, style = MaterialTheme.typography.bodyLarge, color = Ink); Spacer(Modifier.height(8.dp)); Text(item.stage.lowercase().replace('_',' '), style = MaterialTheme.typography.labelSmall, color = Green) } } } }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+            item { FilterChip(selected = filter == "ALL", onClick = { filter = "ALL" }, label = { Text("All") }) }
+            item { FilterChip(selected = filter == "GLOBAL", onClick = { filter = "GLOBAL" }, label = { Text("Global") }) }
+            items(habits) { habit -> FilterChip(selected = filter == habit.id, onClick = { filter = habit.id }, label = { Text(habit.name, maxLines = 1) }) }
+        }
+        if (visible.isEmpty()) EmptyMessage(if (items.isEmpty()) "Nothing here yet. Write a reminder that feels true to you." else "No reminders in this category yet.")
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { items(visible, key = { it.id }) { item -> Surface(color = Color.White, shape = RoundedCornerShape(16.dp)) { Column(Modifier.padding(16.dp)) { Text(item.text, style = MaterialTheme.typography.bodyLarge, color = Ink); Spacer(Modifier.height(8.dp)); Text("${item.stage.lowercase().replace('_',' ')} · ${item.habitId?.let { id -> habits.firstOrNull { it.id == id }?.name } ?: "Global · all habits"}", style = MaterialTheme.typography.labelSmall, color = Green) } } } }
         Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text("Add a reminder") }
     }
 }
@@ -354,6 +489,40 @@ private fun InputDialog(title: String, hint: String, placeholder: String, option
         OutlinedTextField(value = text, onValueChange = { text = it }, placeholder = { Text(placeholder) }, modifier = Modifier.fillMaxWidth(), minLines = if (title.contains("reminder", true)) 2 else 1)
         Spacer(Modifier.height(8.dp)); Box { OutlinedButton(onClick = { expanded = true }) { Text(option) }; DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) { options.forEach { DropdownMenuItem(text = { Text(it) }, onClick = { option = it; expanded = false }) } } }
     } }, confirmButton = { TextButton(onClick = { onSave(text, option) }, enabled = text.isNotBlank()) { Text("Save") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+
+@Composable
+private fun MotivationDialog(habits: List<HabitEntity>, onDismiss: () -> Unit, onSave: (String, String, String?) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    var stage by remember { mutableStateOf("Gentle") }
+    var habitId by remember { mutableStateOf<String?>(null) }
+    var stageMenu by remember { mutableStateOf(false) }
+    var categoryMenu by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add a My Why reminder") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Use your own words. Choose one temptation category or make this reminder global.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(value = text, onValueChange = { text = it }, placeholder = { Text("A reason that matters to me…") }, modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 4)
+                Box {
+                    OutlinedButton(onClick = { stageMenu = true }) { Text("Stage · $stage") }
+                    DropdownMenu(expanded = stageMenu, onDismissRequest = { stageMenu = false }) {
+                        listOf("Gentle", "Reflective", "Future self").forEach { item -> DropdownMenuItem(text = { Text(item) }, onClick = { stage = item; stageMenu = false }) }
+                    }
+                }
+                Box {
+                    OutlinedButton(onClick = { categoryMenu = true }) { Text(habitId?.let { id -> habits.firstOrNull { it.id == id }?.name } ?: "Global · all habits") }
+                    DropdownMenu(expanded = categoryMenu, onDismissRequest = { categoryMenu = false }) {
+                        DropdownMenuItem(text = { Text("Global · all habits") }, onClick = { habitId = null; categoryMenu = false })
+                        habits.filter { it.enabled }.forEach { habit -> DropdownMenuItem(text = { Text(habit.name) }, onClick = { habitId = habit.id; categoryMenu = false }) }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(text.trim(), stage.uppercase().replace(" ", "_"), habitId) }, enabled = text.isNotBlank()) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable

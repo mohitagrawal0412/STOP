@@ -27,8 +27,23 @@ class AppDetectionService : AccessibilityService() {
     private var lastEventAt = 0L
     private var expiryJob: Job? = null
 
+    companion object {
+        @Volatile private var connectedService: AppDetectionService? = null
+        fun clearInterceptedPackage(packageName: String) {
+            connectedService?.mainHandler?.post {
+                val service = connectedService ?: return@post
+                if (service.interceptedPackage == packageName) {
+                    service.interceptedPackage = null
+                    service.lastEventPackage = null
+                    service.overlay?.remove()
+                }
+            }
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
+        connectedService = this
         overlay = InterventionOverlay(this, getSystemService(WINDOW_SERVICE) as WindowManager)
     }
 
@@ -74,7 +89,13 @@ class AppDetectionService : AccessibilityService() {
                             putExtra(MainActivity.EXTRA_OPEN_BLOCK_INTERVENTION, true)
                         })
                     },
-                    onContinue = { interceptedPackage = packageName }
+                    onContinue = {
+                        startActivity(Intent(this@AppDetectionService, ContinueWithReflectionActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            putExtra(ContinueWithReflectionActivity.EXTRA_TARGET_PACKAGE, packageName)
+                            putExtra(ContinueWithReflectionActivity.EXTRA_TARGET_LABEL, blocked.label)
+                        })
+                    }
                 )
             }
         }
@@ -85,6 +106,7 @@ class AppDetectionService : AccessibilityService() {
     override fun onDestroy() {
         mainHandler.post { overlay?.remove(); overlay = null }
         expiryJob?.cancel()
+        if (connectedService === this) connectedService = null
         scope.cancel()
         super.onDestroy()
     }
