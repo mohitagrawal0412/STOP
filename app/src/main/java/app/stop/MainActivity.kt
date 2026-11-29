@@ -51,6 +51,8 @@ import com.google.common.util.concurrent.MoreExecutors
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import java.util.Locale
+import java.text.DateFormat
+import java.util.Date
 
 private val Ink = Color(0xFF202521)
 private val Muted = Color(0xFF707A72)
@@ -119,6 +121,7 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
     val collections by model.collections.collectAsState()
     val selectedApps by model.selectedBlockedApps.collectAsState()
     val activeSession by model.activeSession.collectAsState()
+    val sessionReflections by model.sessionReflections.collectAsState()
     var tab by remember { mutableStateOf(if (openIntervention) "Today" else "Today") }
     var selectedHabit by remember { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<String?>(null) }
@@ -161,7 +164,7 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
                     onManage = { dialog = it }, onAdd = { dialog = it })
                 "Block" -> BlockScreen(
                     apps = remember(context) { launchableApps(context) }, selected = selectedApps,
-                    session = activeSession, context = context, accessibilityEnabled = blockingEnabled,
+                    session = activeSession, reflections = sessionReflections, context = context, accessibilityEnabled = blockingEnabled,
                     onToggleApp = { app, enabled -> model.setBlockedApp(app.packageName, app.label, enabled) },
                     onStart = { model.startSession(SessionClock.newOneHourSession(context)) },
                     onEnd = model::endSession,
@@ -190,11 +193,12 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
 
 @Composable
 private fun BlockScreen(
-    apps: List<LaunchableApp>, selected: List<BlockedAppEntity>, session: CommitmentSessionEntity?, context: Context,
+    apps: List<LaunchableApp>, selected: List<BlockedAppEntity>, session: CommitmentSessionEntity?, reflections: List<SessionReflectionEntity>, context: Context,
     accessibilityEnabled: Boolean, onToggleApp: (LaunchableApp, Boolean) -> Unit,
-    onStart: () -> Unit, onEnd: () -> Unit, onEnableAccessibility: () -> Unit
+    onStart: () -> Unit, onEnd: (String?) -> Unit, onEnableAccessibility: () -> Unit
 ) {
     var endDialog by remember { mutableStateOf(false) }
+    var reflectionsOpen by remember { mutableStateOf(false) }
     var remaining by remember(session) { mutableLongStateOf(session?.let { SessionClock.remainingMillis(context, it) } ?: 0L) }
     LaunchedEffect(session) {
         if (session != null) {
@@ -202,12 +206,15 @@ private fun BlockScreen(
                 delay(1_000)
                 remaining = SessionClock.remainingMillis(context, session)
             }
-            onEnd()
+            onEnd(null)
         }
     }
     val selectedPackages = selected.mapTo(mutableSetOf()) { it.packageName }
     Column(Modifier.fillMaxSize()) {
         PageHeader("Block apps", "Set a voluntary one-hour pause from apps you choose.")
+        TextButton(onClick = { reflectionsOpen = true }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)) {
+            Text("My reflections · ${reflections.size}", color = Green)
+        }
         Surface(color = Pale, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 13.dp)) {
             Column(Modifier.padding(14.dp)) {
                 Text(if (accessibilityEnabled) "App pause is ready" else "One Android setting to enable", fontWeight = FontWeight.SemiBold, color = Ink)
@@ -240,14 +247,15 @@ private fun BlockScreen(
         }
         Text("Phone, emergency, Settings, system UI, and STOP are always left available. App blocking is voluntary and can be bypassed by continuing from the pause screen.", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
     }
-    if (endDialog && session != null && remaining > 0L) SessionEndDialog(onCancel = { endDialog = false }, onFinish = {
+    if (endDialog && session != null && remaining > 0L) SessionEndDialog(onCancel = { endDialog = false }, onFinish = { feeling ->
         endDialog = false
-        onEnd()
+        onEnd(feeling)
     })
+    if (reflectionsOpen) ReflectionsDialog(reflections, onDismiss = { reflectionsOpen = false })
 }
 
 @Composable
-private fun SessionEndDialog(onCancel: () -> Unit, onFinish: () -> Unit) {
+private fun SessionEndDialog(onCancel: () -> Unit, onFinish: (String) -> Unit) {
     var feeling by remember { mutableStateOf("") }
     var breathing by remember { mutableStateOf(false) }
     var secondsLeft by remember { mutableIntStateOf(15) }
@@ -257,7 +265,7 @@ private fun SessionEndDialog(onCancel: () -> Unit, onFinish: () -> Unit) {
                 delay(1_000)
                 secondsLeft -= 1
             }
-            onFinish()
+            onFinish(feeling.trim())
         }
     }
     val elapsed = 15 - secondsLeft
@@ -298,6 +306,29 @@ private fun SessionEndDialog(onCancel: () -> Unit, onFinish: () -> Unit) {
             }
         },
         dismissButton = { TextButton(onClick = onCancel) { Text(if (breathing) "Keep session active" else "Not now") } }
+    )
+}
+
+@Composable
+private fun ReflectionsDialog(reflections: List<SessionReflectionEntity>, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("My reflections") },
+        text = {
+            if (reflections.isEmpty()) Text("After you end a session early, your reflection will appear here. It stays on this device.", color = Muted)
+            else LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(reflections, key = { it.id }) { entry ->
+                    Surface(color = Pale, shape = RoundedCornerShape(14.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(13.dp)) {
+                            Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(entry.createdAt)), color = Muted, style = MaterialTheme.typography.labelSmall)
+                            Spacer(Modifier.height(5.dp))
+                            Text(entry.feeling, color = Ink, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
 }
 
