@@ -70,6 +70,7 @@ interface StopDao {
     @Query("SELECT * FROM commitment_sessions WHERE id = 'active' LIMIT 1") suspend fun activeSessionOnce(): CommitmentSessionEntity?
     @Query("SELECT * FROM session_reflections ORDER BY createdAt DESC") fun sessionReflections(): Flow<List<SessionReflectionEntity>>
     @Upsert suspend fun saveHabit(item: HabitEntity)
+    @Query("UPDATE habits SET enabled = :enabled WHERE id = :id") suspend fun setHabitEnabled(id: String, enabled: Boolean)
     @Upsert suspend fun saveMotivation(item: MotivationEntity)
     @Upsert suspend fun saveAlternative(item: AlternativeEntity)
     @Upsert suspend fun saveSupporter(item: SupporterEntity)
@@ -143,6 +144,8 @@ class StopRepository(private val dao: StopDao) {
     val activeSession = dao.activeSession()
     val sessionReflections = dao.sessionReflections()
     suspend fun addHabit(name: String, kind: String) = dao.saveHabit(HabitEntity(name = name.trim(), kind = kind))
+    suspend fun updateHabit(item: HabitEntity, name: String, kind: String) = dao.saveHabit(item.copy(name = name.trim(), kind = kind))
+    suspend fun setHabitEnabled(id: String, enabled: Boolean) = dao.setHabitEnabled(id, enabled)
     suspend fun addWhy(text: String, stage: String, habitId: String?) = dao.saveMotivation(MotivationEntity(text = text.trim(), stage = stage, habitId = habitId))
     suspend fun addActivity(title: String, category: String, minutes: Int?) = dao.saveAlternative(AlternativeEntity(title = title.trim(), category = category, minutes = minutes))
     suspend fun addSupporter(name: String, phone: String, message: String) = dao.saveSupporter(SupporterEntity(name = name.trim(), phone = phone.trim(), message = message.trim()))
