@@ -11,6 +11,8 @@ STOP is a private, supportive Android self-control companion. It helps people pa
 - Local My Why reminders and activity alternatives, stored in Room.
 - A trusted-person list with a user-written message. Calls open the dialer; texts open the SMS app for review. STOP never sends messages or places calls itself.
 - Honest support-action history that records only that an external dialer or messaging app was opened.
+- My Reset imports local audio and video with the Storage Access Framework and photos with Android Photo Picker. It saves persisted URI references in Room, supports favourites and playlists/collections, plays music with Media3 background controls, and previews local photos and videos.
+- Block Apps lets users choose launchable apps, start an explicitly voluntary one-hour session, and see an accessibility overlay pause on selected app window changes. The overlay offers both opening STOP and continuing to the selected app. Sessions persist across process restarts and use monotonic time during the same boot.
 - Supportive alcohol-withdrawal notice.
 
 All profile information stays in the app's local Room database. No account, analytics, backend, or network permission is included.
@@ -28,10 +30,9 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Next implementation phases
 
-1. My Reset: SAF and Photo Picker imports, persisted media URI grants, local playback, playlists, and collections.
-2. Block: voluntary commitment sessions with persisted expiry/recovery and an explicitly user-enabled AccessibilityService. It will never prevent emergency access, Settings, or uninstalling STOP.
-3. Habit assignments, data export/delete, migration and recovery hardening, and focused unit/UI coverage.
+1. More session duration choices and session history; device-specific AccessibilityService verification.
+2. Habit assignments, data export/delete, playback-state restoration, migration and recovery hardening, and focused unit/UI coverage.
 
-App blocking is not part of this MVP. Physical cravings are always user initiated; opening an app is never treated as evidence of a physical habit. External contacts are not notified unless the user reviews and confirms in another app.
+App blocking depends on the user enabling the STOP accessibility service in Android Settings. It observes window state changes only, reads no screen content, and stores app choices and session state locally. It is voluntary rather than tamper-proof: users may continue to a selected app, end the session, or turn the service off. STOP does not block emergency access, Settings, phone flows, or uninstalling itself. Physical cravings are always user initiated; opening an app is never treated as evidence of a physical habit. External contacts are not notified unless the user reviews and confirms in another app.
 
 For alcohol dependence, abrupt withdrawal can be medically dangerous. Users should seek professional medical advice; STOP is not a substitute for supervised care or emergency services.

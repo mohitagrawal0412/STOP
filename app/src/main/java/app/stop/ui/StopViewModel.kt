@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import app.stop.data.StopRepository
+import app.stop.data.BlockedAppEntity
+import app.stop.data.CommitmentSessionEntity
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -15,6 +17,10 @@ class StopViewModel(private val repository: StopRepository) : ViewModel() {
     val completed = repository.completed.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val supporters = repository.supporters.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val history = repository.history.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val resetMedia = repository.resetMedia.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val collections = repository.collections.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val selectedBlockedApps = repository.selectedBlockedApps.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val activeSession = repository.activeSession.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     fun addHabit(name: String, type: String) = viewModelScope.launch { if (name.isNotBlank()) repository.addHabit(name, type) }
     fun addWhy(text: String, stage: String) = viewModelScope.launch { if (text.isNotBlank()) repository.addWhy(text, stage) }
     fun addActivity(title: String, category: String, minutes: Int?) = viewModelScope.launch { if (title.isNotBlank()) repository.addActivity(title, category, minutes) }
@@ -22,6 +28,16 @@ class StopViewModel(private val repository: StopRepository) : ViewModel() {
     fun complete(id: String) = viewModelScope.launch { repository.complete(id) }
     fun delete(id: String) = viewModelScope.launch { repository.deleteActivity(id) }
     fun recordSupport(name: String, channel: String) = viewModelScope.launch { repository.recordSupport(name, channel) }
+    fun addMedia(title: String, uri: String, type: String) = viewModelScope.launch { repository.addMedia(title, uri, type) }
+    fun addCollection(name: String, kind: String) = viewModelScope.launch { if (name.isNotBlank()) repository.addCollection(name, kind) }
+    fun setFavourite(id: String, value: Boolean) = viewModelScope.launch { repository.setFavourite(id, value) }
+    fun assignCollection(id: String, collectionId: String?) = viewModelScope.launch { repository.assignCollection(id, collectionId) }
+    fun deleteMedia(id: String) = viewModelScope.launch { repository.deleteMedia(id) }
+    fun setBlockedApp(packageName: String, label: String, selected: Boolean) = viewModelScope.launch {
+        repository.saveBlockedApp(BlockedAppEntity(packageName = packageName, label = label, selected = selected))
+    }
+    fun startSession(session: CommitmentSessionEntity) = viewModelScope.launch { repository.startSession(session) }
+    fun endSession() = viewModelScope.launch { repository.endSession() }
 
     companion object {
         fun factory(repository: StopRepository) = object : ViewModelProvider.Factory {

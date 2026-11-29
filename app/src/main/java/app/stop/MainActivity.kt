@@ -1,18 +1,31 @@
 package app.stop
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.LauncherApps
 import android.net.Uri
 import android.os.Bundle
+import android.os.Process
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -20,14 +33,57 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
 import app.stop.data.*
+import app.stop.service.session.SessionClock
 import app.stop.ui.StopViewModel
+import com.google.common.util.concurrent.MoreExecutors
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
+import java.util.Locale
 
 private val Ink = Color(0xFF202521)
 private val Muted = Color(0xFF707A72)
 private val Paper = Color(0xFFF6F5F0)
 private val Green = Color(0xFF506B59)
 private val Pale = Color(0xFFE8EDE6)
+
+private data class LaunchableApp(val packageName: String, val label: String)
+
+private fun launchableApps(context: Context): List<LaunchableApp> = runCatching {
+    val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
+    launcherApps.getActivityList(null, Process.myUserHandle())
+        .map { LaunchableApp(it.applicationInfo.packageName, it.label?.toString() ?: it.applicationInfo.packageName) }
+        .distinctBy { it.packageName }
+        .filterNot { isExemptPackage(it.packageName, context.packageName) }
+        .sortedBy { it.label.lowercase(Locale.getDefault()) }
+}.getOrDefault(emptyList())
+
+private fun isExemptPackage(name: String, ownPackage: String): Boolean {
+    if (name == ownPackage || name == "android") return true
+    val lower = name.lowercase()
+    return lower.startsWith("com.android.systemui") || lower.contains("settings") || lower.contains("permissioncontroller") ||
+        lower.contains("packageinstaller") || lower.contains("emergency") || lower.contains("telecom") ||
+        lower.contains("incallui") || lower.contains("dialer") || lower.contains("phone")
+}
+
+private fun accessibilityServiceEnabled(context: Context): Boolean = runCatching {
+    val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+    manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).any { info ->
+        val service = info.resolveInfo.serviceInfo
+        service.packageName == context.packageName && service.name == "app.stop.service.accessibility.AppDetectionService"
+    }
+}.getOrDefault(false)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,25 +92,40 @@ class MainActivity : ComponentActivity() {
         setContent {
             val model: StopViewModel = viewModel(factory = StopViewModel.factory(repository))
             MaterialTheme(colorScheme = lightColorScheme(primary = Green, onPrimary = Color.White, background = Paper, surface = Color.White, onSurface = Ink, secondary = Muted)) {
-                StopApp(model) { intent -> runCatching { startActivity(intent) } }
+                StopApp(model, openIntervention = intent.getBooleanExtra(EXTRA_OPEN_BLOCK_INTERVENTION, false)) { intent -> runCatching { startActivity(intent) } }
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_BLOCK_INTERVENTION, false)) recreate()
+    }
+
+    companion object { const val EXTRA_OPEN_BLOCK_INTERVENTION = "app.stop.OPEN_BLOCK_INTERVENTION" }
 }
 
 @Composable
-private fun StopApp(model: StopViewModel, open: (Intent) -> Unit) {
+private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Intent) -> Unit) {
+    val context = LocalContext.current
     val habits by model.habits.collectAsState()
     val whys by model.motivations.collectAsState()
     val activities by model.alternatives.collectAsState()
     val completed by model.completed.collectAsState()
     val supporters by model.supporters.collectAsState()
     val history by model.history.collectAsState()
-    var tab by remember { mutableStateOf("Today") }
+    val resetMedia by model.resetMedia.collectAsState()
+    val collections by model.collections.collectAsState()
+    val selectedApps by model.selectedBlockedApps.collectAsState()
+    val activeSession by model.activeSession.collectAsState()
+    var tab by remember { mutableStateOf(if (openIntervention) "Today" else "Today") }
     var selectedHabit by remember { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<String?>(null) }
-    var intervention by remember { mutableStateOf(false) }
-    var attempt by remember { mutableIntStateOf(0) }
+    var intervention by remember { mutableStateOf(openIntervention) }
+    var attempt by remember { mutableIntStateOf(if (openIntervention) 1 else 0) }
+    var blockingEnabled by remember { mutableStateOf(accessibilityServiceEnabled(context)) }
+    LaunchedEffect(tab) { if (tab == "Block") while (true) { blockingEnabled = accessibilityServiceEnabled(context); delay(1_000) } }
     val habitName = habits.firstOrNull { it.id == selectedHabit }?.name ?: habits.firstOrNull()?.name
     val currentWhy = whys.firstOrNull { it.stage == if (attempt >= 5) "FUTURE_SELF" else if (attempt >= 3) "REFLECTIVE" else "GENTLE" }
         ?: whys.firstOrNull()
@@ -65,8 +136,8 @@ private fun StopApp(model: StopViewModel, open: (Intent) -> Unit) {
 
     Scaffold(containerColor = Paper, bottomBar = {
         NavigationBar(containerColor = Paper) {
-            listOf("Today", "My Why", "Redirect", "Connect").forEach { item ->
-                NavigationBarItem(selected = tab == item, onClick = { tab = item }, icon = { Text(when(item) { "Today" -> "○"; "My Why" -> "♡"; "Redirect" -> "↗"; else -> "⌁" }, fontSize = 19.sp) }, label = { Text(item) })
+            listOf("Today", "Block", "My Why", "Reset", "Redirect", "Connect").forEach { item ->
+                NavigationBarItem(selected = tab == item, onClick = { tab = item }, icon = { Text(when(item) { "Today" -> "○"; "Block" -> "◉"; "My Why" -> "♡"; "Reset" -> "♫"; "Redirect" -> "↗"; else -> "⌁" }, fontSize = 19.sp) }, label = { Text(item, maxLines = 1) })
             }
         }
     }) { padding ->
@@ -88,7 +159,16 @@ private fun StopApp(model: StopViewModel, open: (Intent) -> Unit) {
                 "Today" -> TodayScreen(habits, selectedHabit, habitName, activities.size, whys.size, supporters.size,
                     onSelectHabit = { selectedHabit = it }, onCheckIn = { attempt++; intervention = true },
                     onManage = { dialog = it }, onAdd = { dialog = it })
+                "Block" -> BlockScreen(
+                    apps = remember(context) { launchableApps(context) }, selected = selectedApps,
+                    session = activeSession, context = context, accessibilityEnabled = blockingEnabled,
+                    onToggleApp = { app, enabled -> model.setBlockedApp(app.packageName, app.label, enabled) },
+                    onStart = { model.startSession(SessionClock.newOneHourSession(context)) },
+                    onEnd = model::endSession,
+                    onEnableAccessibility = { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                )
                 "My Why" -> WhyScreen(whys, onAdd = { dialog = "why" })
+                "Reset" -> MyResetScreen(resetMedia, collections, onAddMedia = model::addMedia, onAddCollection = model::addCollection, onFavourite = model::setFavourite, onAssign = model::assignCollection, onDelete = model::deleteMedia)
                 "Redirect" -> RedirectScreen(activities, completed, onAdd = { dialog = "activity" }, onComplete = model::complete, onDelete = model::delete)
                 else -> ConnectScreen(supporters, history, onAdd = { dialog = "supporter" }, onCall = { s ->
                     model.recordSupport(s.name, "Call")
@@ -105,6 +185,59 @@ private fun StopApp(model: StopViewModel, open: (Intent) -> Unit) {
         "why" -> InputDialog("Add a reminder", "Use your own words. STOP will never invent personal memories.", "A reason that matters to me…", listOf("Gentle", "Reflective", "Future self"), { text, stage -> model.addWhy(text, stage.uppercase().replace(" ", "_")); dialog = null }, { dialog = null })
         "activity" -> InputDialog("Add an alternative", "A small option for when an urge shows up.", "Take a short walk", listOf("Priority", "Enjoyment", "Quick activity", "Healthy habit"), { title, category -> model.addActivity(title, category.uppercase().replace(" ", "_"), null); dialog = null }, { dialog = null })
         "supporter" -> SupporterDialog(onSave = { name, phone, message -> model.addSupporter(name, phone, message); dialog = null }, onDismiss = { dialog = null })
+    }
+}
+
+@Composable
+private fun BlockScreen(
+    apps: List<LaunchableApp>, selected: List<BlockedAppEntity>, session: CommitmentSessionEntity?, context: Context,
+    accessibilityEnabled: Boolean, onToggleApp: (LaunchableApp, Boolean) -> Unit,
+    onStart: () -> Unit, onEnd: () -> Unit, onEnableAccessibility: () -> Unit
+) {
+    var remaining by remember(session) { mutableLongStateOf(session?.let { SessionClock.remainingMillis(context, it) } ?: 0L) }
+    LaunchedEffect(session) {
+        if (session != null) {
+            while (remaining > 0L) {
+                delay(1_000)
+                remaining = SessionClock.remainingMillis(context, session)
+            }
+            onEnd()
+        }
+    }
+    val selectedPackages = selected.mapTo(mutableSetOf()) { it.packageName }
+    Column(Modifier.fillMaxSize()) {
+        PageHeader("Block apps", "Set a voluntary one-hour pause from apps you choose.")
+        Surface(color = Pale, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 13.dp)) {
+            Column(Modifier.padding(14.dp)) {
+                Text(if (accessibilityEnabled) "App pause is ready" else "One Android setting to enable", fontWeight = FontWeight.SemiBold, color = Ink)
+                Spacer(Modifier.height(5.dp))
+                Text("STOP checks only app window changes during an active session. It does not read screen text. You can continue to any selected app or end the session at any time.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                if (!accessibilityEnabled) {
+                    Spacer(Modifier.height(8.dp))
+                    Button(onClick = onEnableAccessibility) { Text("Enable app pause in Settings") }
+                }
+            }
+        }
+        if (session != null && remaining > 0L) {
+            Text("ONE-HOUR SESSION ACTIVE", color = Green, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.3.sp)
+            Text("${String.format(Locale.US, "%02d:%02d", remaining / 60_000, (remaining / 1_000) % 60)} remaining", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+            OutlinedButton(onClick = onEnd, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) { Text("End session now") }
+        } else {
+            Text("CHOOSE APPS", color = Muted, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.3.sp)
+            Text("${selectedPackages.size} selected · Session length: 1 hour", color = Ink, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp, bottom = 7.dp))
+            Button(onClick = onStart, enabled = accessibilityEnabled && selectedPackages.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) { Text("Start one-hour session") }
+        }
+        if (apps.isEmpty()) EmptyMessage("No launchable apps were found. Check your launcher app permissions and try again.")
+        else LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            items(apps, key = { it.packageName }) { app ->
+                val checked = app.packageName in selectedPackages
+                Row(Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(12.dp)).clickable { onToggleApp(app, !checked) }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(app.label, color = Ink, modifier = Modifier.weight(1f), maxLines = 1)
+                    Checkbox(checked = checked, onCheckedChange = { onToggleApp(app, it) })
+                }
+            }
+        }
+        Text("Phone, emergency, Settings, system UI, and STOP are always left available. App blocking is voluntary and can be bypassed by continuing from the pause screen.", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
     }
 }
 
@@ -232,4 +365,173 @@ private fun SupporterDialog(onSave: (String, String, String) -> Unit, onDismiss:
         OutlinedTextField(message, { message = it }, label = { Text("Your message") }, minLines = 3)
         Text("Calls and messages are never sent automatically.", color = Muted, style = MaterialTheme.typography.labelSmall)
     } }, confirmButton = { TextButton(onClick = { onSave(name, phone, message) }, enabled = name.isNotBlank() && phone.isNotBlank()) { Text("Save") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun MyResetScreen(
+    media: List<ResetMediaEntity>, collections: List<ResetCollectionEntity>,
+    onAddMedia: (String, String, String) -> Unit, onAddCollection: (String, String) -> Unit,
+    onFavourite: (String, Boolean) -> Unit, onAssign: (String, String?) -> Unit, onDelete: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val resolver = context.contentResolver
+    var category by remember { mutableStateOf("MUSIC") }
+    var message by remember { mutableStateOf<String?>(null) }
+    var collectionDialog by remember { mutableStateOf(false) }
+    var selectedMedia by remember { mutableStateOf<ResetMediaEntity?>(null) }
+    var controller by remember { mutableStateOf<MediaController?>(null) }
+    var currentTrack by remember { mutableStateOf<String?>(null) }
+    var isPlaying by remember { mutableStateOf(false) }
+    val controllerFuture = remember(context) {
+        val token = SessionToken(context, ComponentName(context, app.stop.media.StopPlaybackService::class.java))
+        MediaController.Builder(context, token).buildAsync()
+    }
+    DisposableEffect(controllerFuture) {
+        controllerFuture.addListener({ runCatching { controller = controllerFuture.get() } }, ContextCompat.getMainExecutor(context))
+        onDispose { MediaController.releaseFuture(controllerFuture); controller = null }
+    }
+    DisposableEffect(controller) {
+        val activeController = controller
+        val listener = object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { currentTrack = mediaItem?.mediaMetadata?.title?.toString() }
+            override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) { message = "That media file is unavailable. It may have been moved or removed." }
+        }
+        activeController?.addListener(listener)
+        currentTrack = activeController?.currentMediaItem?.mediaMetadata?.title?.toString()
+        isPlaying = activeController?.isPlaying == true
+        onDispose { activeController?.removeListener(listener) }
+    }
+
+    fun savePicked(uri: Uri, type: String) {
+        try {
+            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val title = runCatching {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
+                }
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: when (type) { "PHOTO" -> "Personal photo"; "VIDEO" -> "Personal video"; else -> "Personal music" }
+            onAddMedia(title, uri.toString(), type)
+            message = "$type added to My Reset"
+        } catch (_: SecurityException) {
+            message = "STOP couldn't keep access to that file. Please choose it again from Files or Photos."
+        } catch (_: IllegalArgumentException) {
+            message = "STOP couldn't keep access to that file. Please choose it again from Files or Photos."
+        }
+    }
+
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) savePicked(uri, "MUSIC") }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) savePicked(uri, "VIDEO") }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) savePicked(uri, "PHOTO") }
+    val filtered = media.filter { it.type == category }
+
+    Column(Modifier.fillMaxSize()) {
+        PageHeader("My Reset", "Keep your own music, videos, and photos close for a reset.")
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("MUSIC", "VIDEO", "PHOTO").forEach { type ->
+                FilterChip(selected = category == type, onClick = { category = type }, label = { Text(if (type == "PHOTO") "Photos" else type.lowercase().replaceFirstChar(Char::uppercase)) })
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.padding(bottom = 9.dp)) {
+            Button(onClick = { when (category) { "MUSIC" -> audioPicker.launch(arrayOf("audio/*")); "VIDEO" -> videoPicker.launch(arrayOf("video/*")); else -> photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }) { Text("+ Add ${category.lowercase()}") }
+            OutlinedButton(onClick = { collectionDialog = true }) { Text("New playlist / collection") }
+        }
+        if (message != null) Text(message!!, color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 7.dp))
+        if (currentTrack != null) {
+            Surface(color = Pale, shape = RoundedCornerShape(15.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text(currentTrack ?: "Playing music", fontWeight = FontWeight.SemiBold); Text("Media controls are available in your notification shade.", style = MaterialTheme.typography.labelSmall, color = Muted) }
+                    TextButton(onClick = { controller?.seekToPreviousMediaItem() }) { Text("|◀") }
+                    TextButton(onClick = { if (isPlaying) controller?.pause() else controller?.play() }) { Text(if (isPlaying) "Pause" else "Play") }
+                    TextButton(onClick = { controller?.seekToNextMediaItem() }) { Text("▶|") }
+                }
+            }
+        }
+        if (collections.isNotEmpty()) {
+            Text("YOUR PLAYLISTS & COLLECTIONS", color = Muted, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.sp, modifier = Modifier.padding(bottom = 8.dp))
+            Row(Modifier.fillMaxWidth().heightIn(max = 45.dp)) {
+                collections.take(3).forEach { Surface(color = Color.White, shape = RoundedCornerShape(18.dp), modifier = Modifier.padding(end = 6.dp)) { Text(it.name, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), style = MaterialTheme.typography.labelMedium) } }
+            }
+        }
+        if (filtered.isEmpty()) {
+            EmptyMessage("Nothing saved here yet. Add your own ${category.lowercase()} when you're ready.")
+        } else {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(filtered, key = { it.id }) { item ->
+                    ResetMediaCard(item, collections,
+                        onOpen = { selectedMedia = item },
+                        onPlay = {
+                            val assigned = collections.firstOrNull { it.id == item.collectionId && it.kind == "PLAYLIST" }
+                            val queue = media.filter { it.type == "MUSIC" && (assigned == null || it.collectionId == assigned.id) }
+                            val start = queue.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+                            val entries = queue.map { saved -> MediaItem.Builder().setMediaId(saved.id).setUri(Uri.parse(saved.uri)).setMediaMetadata(MediaMetadata.Builder().setTitle(saved.title).build()).build() }
+                            controller?.setMediaItems(entries, start, 0L); controller?.prepare(); controller?.play()
+                        },
+                        onFavourite = { onFavourite(item.id, !item.isFavourite) },
+                        onAssign = { onAssign(item.id, it) }, onDelete = {
+                            if (media.none { other -> other.id != item.id && other.uri == item.uri }) runCatching { resolver.releasePersistableUriPermission(Uri.parse(item.uri), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                            onDelete(item.id)
+                        })
+                }
+            }
+        }
+        Text("Media stays on your device. STOP saves a reference and handles files that later become unavailable.", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp, bottom = 9.dp))
+    }
+    if (collectionDialog) CollectionDialog(onDismiss = { collectionDialog = false }, onSave = { name, kind -> onAddCollection(name, kind); collectionDialog = false })
+    selectedMedia?.let { item ->
+        when (item.type) {
+            "PHOTO" -> AlertDialog(onDismissRequest = { selectedMedia = null }, title = { Text(item.title) }, text = { AsyncImage(model = Uri.parse(item.uri), contentDescription = item.title, modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp), contentScale = ContentScale.Fit, onError = { message = "This photo is unavailable. It may have been moved or removed." }) }, confirmButton = { TextButton(onClick = { selectedMedia = null }) { Text("Close") } })
+            "VIDEO" -> VideoDialog(item = item, onDismiss = { selectedMedia = null }, onUnavailable = { message = "This video couldn't be opened. Choose it again if it was moved." })
+            else -> AlertDialog(onDismissRequest = { selectedMedia = null }, title = { Text(item.title) }, text = { Text("Use the play control in the music list to listen, or add it to a playlist.") }, confirmButton = { TextButton(onClick = { selectedMedia = null }) { Text("Close") } })
+        }
+    }
+}
+
+@Composable
+private fun ResetMediaCard(item: ResetMediaEntity, collections: List<ResetCollectionEntity>, onOpen: () -> Unit, onPlay: () -> Unit, onFavourite: () -> Unit, onAssign: (String?) -> Unit, onDelete: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Surface(color = Color.White, shape = RoundedCornerShape(15.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { onOpen() }.padding(start = 12.dp, end = 5.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (item.type == "PHOTO") AsyncImage(model = Uri.parse(item.uri), contentDescription = null, modifier = Modifier.size(54.dp), contentScale = ContentScale.Crop, onError = {})
+            else Box(Modifier.size(48.dp).background(Pale, RoundedCornerShape(11.dp)), contentAlignment = Alignment.Center) { Text(if (item.type == "MUSIC") "♫" else "▶", color = Green, fontSize = 20.sp) }
+            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                Text(item.title, maxLines = 1, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                val collection = collections.firstOrNull { it.id == item.collectionId }
+                Text(collection?.name ?: item.type.lowercase(), style = MaterialTheme.typography.labelSmall, color = Muted, maxLines = 1)
+            }
+            if (item.type == "MUSIC") TextButton(onClick = onPlay) { Text("Play") }
+            if (item.type == "VIDEO" || item.type == "PHOTO") TextButton(onClick = onOpen) { Text("View") }
+            TextButton(onClick = onFavourite) { Text(if (item.isFavourite) "★" else "☆", color = Green) }
+            Box {
+                TextButton(onClick = { menu = true }) { Text("···", color = Muted) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Not in a collection") }, onClick = { onAssign(null); menu = false })
+                    collections.forEach { c -> DropdownMenuItem(text = { Text("Add to ${c.name}") }, onClick = { onAssign(c.id); menu = false }) }
+                    DropdownMenuItem(text = { Text("Remove from My Reset") }, onClick = { onDelete(); menu = false })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionDialog(onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+    var name by remember { mutableStateOf("") }; var kind by remember { mutableStateOf("COLLECTION") }; var expanded by remember { mutableStateOf(false) }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("Create a playlist or collection") }, text = { Column {
+        OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
+        Box { OutlinedButton(onClick = { expanded = true }) { Text(if (kind == "PLAYLIST") "Music playlist" else "Media collection") }; DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text("Music playlist") }, onClick = { kind = "PLAYLIST"; expanded = false })
+            DropdownMenuItem(text = { Text("Media collection") }, onClick = { kind = "COLLECTION"; expanded = false })
+        } }
+    } }, confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onSave(name, kind) }) { Text("Create") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun VideoDialog(item: ResetMediaEntity, onDismiss: () -> Unit, onUnavailable: () -> Unit) {
+    val context = LocalContext.current
+    val player = remember(item.uri) { ExoPlayer.Builder(context).build().apply { setMediaItem(MediaItem.fromUri(item.uri)); prepare(); playWhenReady = true; addListener(object : Player.Listener { override fun onPlayerError(error: androidx.media3.common.PlaybackException) { onUnavailable() } }) } }
+    DisposableEffect(player) { onDispose { player.release() } }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(item.title) }, text = { AndroidView(factory = { viewContext -> PlayerView(viewContext).apply { this.player = player; useController = true } }, modifier = Modifier.fillMaxWidth().height(250.dp)) }, confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } })
 }
