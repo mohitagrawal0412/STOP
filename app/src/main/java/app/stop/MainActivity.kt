@@ -194,6 +194,7 @@ private fun BlockScreen(
     accessibilityEnabled: Boolean, onToggleApp: (LaunchableApp, Boolean) -> Unit,
     onStart: () -> Unit, onEnd: () -> Unit, onEnableAccessibility: () -> Unit
 ) {
+    var endDialog by remember { mutableStateOf(false) }
     var remaining by remember(session) { mutableLongStateOf(session?.let { SessionClock.remainingMillis(context, it) } ?: 0L) }
     LaunchedEffect(session) {
         if (session != null) {
@@ -221,7 +222,7 @@ private fun BlockScreen(
         if (session != null && remaining > 0L) {
             Text("ONE-HOUR SESSION ACTIVE", color = Green, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.3.sp)
             Text("${String.format(Locale.US, "%02d:%02d", remaining / 60_000, (remaining / 1_000) % 60)} remaining", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
-            OutlinedButton(onClick = onEnd, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) { Text("End session now") }
+            OutlinedButton(onClick = { endDialog = true }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) { Text("End session") }
         } else {
             Text("CHOOSE APPS", color = Muted, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.3.sp)
             Text("${selectedPackages.size} selected · Session length: 1 hour", color = Ink, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp, bottom = 7.dp))
@@ -239,6 +240,65 @@ private fun BlockScreen(
         }
         Text("Phone, emergency, Settings, system UI, and STOP are always left available. App blocking is voluntary and can be bypassed by continuing from the pause screen.", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
     }
+    if (endDialog && session != null && remaining > 0L) SessionEndDialog(onCancel = { endDialog = false }, onFinish = {
+        endDialog = false
+        onEnd()
+    })
+}
+
+@Composable
+private fun SessionEndDialog(onCancel: () -> Unit, onFinish: () -> Unit) {
+    var feeling by remember { mutableStateOf("") }
+    var breathing by remember { mutableStateOf(false) }
+    var secondsLeft by remember { mutableIntStateOf(15) }
+    LaunchedEffect(breathing) {
+        if (breathing) {
+            while (secondsLeft > 0) {
+                delay(1_000)
+                secondsLeft -= 1
+            }
+            onFinish()
+        }
+    }
+    val elapsed = 15 - secondsLeft
+    val breathCue = when (elapsed % 10) {
+        in 0..3 -> "Breathe in gently"
+        4 -> "Pause softly"
+        else -> "Breathe out slowly"
+    }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(if (breathing) "Stay with this moment" else "Before you end the session") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(if (breathing) "Notice what you wrote. Let your shoulders soften and follow the breath." else "What are you feeling right now? Put it into a few words, just for yourself.", color = Muted)
+                OutlinedTextField(
+                    value = feeling,
+                    onValueChange = { feeling = it },
+                    enabled = !breathing,
+                    placeholder = { Text("I’m feeling…") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                    maxLines = 4
+                )
+                if (breathing) {
+                    Surface(color = Pale, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(breathCue, color = Green, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                            Text("${secondsLeft}s", color = Ink, fontWeight = FontWeight.Bold, fontSize = 32.sp, modifier = Modifier.padding(top = 5.dp))
+                        }
+                    }
+                    Text("Your feeling stays in this pause and isn’t saved.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { if (breathing) onCancel() else breathing = true }, enabled = breathing || feeling.isNotBlank()) {
+                Text(if (breathing) "Cancel pause" else "Start 15-second pause")
+            }
+        },
+        dismissButton = { TextButton(onClick = onCancel) { Text(if (breathing) "Keep session active" else "Not now") } }
+    )
 }
 
 @Composable
