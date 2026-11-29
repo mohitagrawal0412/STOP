@@ -51,8 +51,8 @@ data class CommitmentSessionEntity(
     val bootCount: Int
 )
 
-@Entity(tableName = "session_reflections", indices = [Index("createdAt")])
-data class SessionReflectionEntity(@PrimaryKey val id: String = UUID.randomUUID().toString(), val feeling: String, val createdAt: Long = System.currentTimeMillis())
+@Entity(tableName = "session_reflections", indices = [Index("createdAt"), Index("habitId")])
+data class SessionReflectionEntity(@PrimaryKey val id: String = UUID.randomUUID().toString(), val feeling: String, val habitId: String? = null, val createdAt: Long = System.currentTimeMillis())
 
 @Dao
 interface StopDao {
@@ -81,8 +81,8 @@ interface StopDao {
     @Query("DELETE FROM commitment_sessions WHERE id = 'active'") suspend fun clearSession()
     @Insert suspend fun insertSessionReflection(item: SessionReflectionEntity)
     @Transaction
-    suspend fun finishSession(reflection: String?, endedAt: Long) {
-        if (!reflection.isNullOrBlank()) insertSessionReflection(SessionReflectionEntity(feeling = reflection.trim(), createdAt = endedAt))
+    suspend fun finishSession(reflection: String?, habitId: String?, endedAt: Long) {
+        if (!reflection.isNullOrBlank()) insertSessionReflection(SessionReflectionEntity(feeling = reflection.trim(), habitId = habitId, createdAt = endedAt))
         clearSession()
     }
     @Query("UPDATE reset_media SET isFavourite = :favourite WHERE id = :id") suspend fun setFavourite(id: String, favourite: Boolean)
@@ -92,13 +92,13 @@ interface StopDao {
     @Query("DELETE FROM alternatives WHERE id = :id") suspend fun deleteAlternative(id: String)
 }
 
-@Database(entities = [HabitEntity::class, MotivationEntity::class, AlternativeEntity::class, SupporterEntity::class, SupportHistoryEntity::class, ResetMediaEntity::class, ResetCollectionEntity::class, BlockedAppEntity::class, CommitmentSessionEntity::class, SessionReflectionEntity::class], version = 4, exportSchema = false)
+@Database(entities = [HabitEntity::class, MotivationEntity::class, AlternativeEntity::class, SupporterEntity::class, SupportHistoryEntity::class, ResetMediaEntity::class, ResetCollectionEntity::class, BlockedAppEntity::class, CommitmentSessionEntity::class, SessionReflectionEntity::class], version = 5, exportSchema = false)
 abstract class StopDatabase : RoomDatabase() {
     abstract fun stopDao(): StopDao
     companion object {
         @Volatile private var instance: StopDatabase? = null
         fun get(context: Context): StopDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(context.applicationContext, StopDatabase::class.java, "stop.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
+            instance ?: Room.databaseBuilder(context.applicationContext, StopDatabase::class.java, "stop.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { instance = it }
         }
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -121,6 +121,12 @@ abstract class StopDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_session_reflections_createdAt ON session_reflections(createdAt)")
             }
         }
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE session_reflections ADD COLUMN habitId TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_session_reflections_habitId ON session_reflections(habitId)")
+            }
+        }
     }
 }
 
@@ -137,7 +143,7 @@ class StopRepository(private val dao: StopDao) {
     val activeSession = dao.activeSession()
     val sessionReflections = dao.sessionReflections()
     suspend fun addHabit(name: String, kind: String) = dao.saveHabit(HabitEntity(name = name.trim(), kind = kind))
-    suspend fun addWhy(text: String, stage: String) = dao.saveMotivation(MotivationEntity(text = text.trim(), stage = stage))
+    suspend fun addWhy(text: String, stage: String, habitId: String?) = dao.saveMotivation(MotivationEntity(text = text.trim(), stage = stage, habitId = habitId))
     suspend fun addActivity(title: String, category: String, minutes: Int?) = dao.saveAlternative(AlternativeEntity(title = title.trim(), category = category, minutes = minutes))
     suspend fun addSupporter(name: String, phone: String, message: String) = dao.saveSupporter(SupporterEntity(name = name.trim(), phone = phone.trim(), message = message.trim()))
     suspend fun complete(id: String) = dao.complete(id, System.currentTimeMillis())
@@ -150,5 +156,5 @@ class StopRepository(private val dao: StopDao) {
     suspend fun deleteMedia(id: String) = dao.deleteMedia(id)
     suspend fun saveBlockedApp(item: BlockedAppEntity) = dao.saveBlockedApp(item)
     suspend fun startSession(item: CommitmentSessionEntity) = dao.saveSession(item)
-    suspend fun endSession(reflection: String? = null) = dao.finishSession(reflection, System.currentTimeMillis())
+    suspend fun endSession(reflection: String? = null, habitId: String? = null) = dao.finishSession(reflection, habitId, System.currentTimeMillis())
 }

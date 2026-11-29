@@ -8,7 +8,8 @@ STOP is a private, supportive Android self-control companion. It helps people pa
 
 - Manual temptation check-in for digital, physical, or custom habits.
 - Progressive intervention tone, using only reminders the user wrote.
-- Local My Why reminders and activity alternatives, stored in Room.
+- Local My Why reminders can be global or assigned to a specific habit; intervention prefers the current habit's reminder and falls back to a global one. Lists can be filtered by category.
+- Early-session reflections can also be categorized by habit or marked Global · all habits, then filtered in reflection history.
 - A trusted-person list with a user-written message. Calls open the dialer; texts open the SMS app for review. STOP never sends messages or places calls itself.
 - Honest support-action history that records only that an external dialer or messaging app was opened.
 - My Reset imports local audio and video with the Storage Access Framework and photos with Android Photo Picker. It saves persisted URI references in Room, supports favourites and playlists/collections, plays music with Media3 background controls, and previews local photos and videos.
