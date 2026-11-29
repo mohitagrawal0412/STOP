@@ -33,7 +33,7 @@ internal class InterventionOverlay(private val context: Context, private val win
             setOnClickListener { remove(); onOpenStop() }
         }
         val continueButton = Button(context).apply {
-            text = "Continue to $appLabel"
+            text = "Pause 1 minute, then continue"
             setTextColor(Color.rgb(80, 107, 89))
             setBackgroundColor(Color.TRANSPARENT)
             setOnClickListener { remove(); onContinue() }

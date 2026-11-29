@@ -263,7 +263,7 @@ private fun BlockScreen(
 private fun SessionEndDialog(habits: List<HabitEntity>, onCancel: () -> Unit, onFinish: (String, String?) -> Unit) {
     var feeling by remember { mutableStateOf("") }
     var breathing by remember { mutableStateOf(false) }
-    var secondsLeft by remember { mutableIntStateOf(15) }
+    var secondsLeft by remember { mutableIntStateOf(60) }
     var selectedHabitId by remember { mutableStateOf<String?>(null) }
     var categoryMenu by remember { mutableStateOf(false) }
     LaunchedEffect(breathing) {
@@ -275,7 +275,7 @@ private fun SessionEndDialog(habits: List<HabitEntity>, onCancel: () -> Unit, on
             onFinish(feeling.trim(), selectedHabitId)
         }
     }
-    val elapsed = 15 - secondsLeft
+    val elapsed = 60 - secondsLeft
     val breathCue = when (elapsed % 10) {
         in 0..3 -> "Breathe in gently"
         4 -> "Pause softly"
@@ -311,7 +311,7 @@ private fun SessionEndDialog(habits: List<HabitEntity>, onCancel: () -> Unit, on
                     Surface(color = Pale, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(breathCue, color = Green, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-                            Text("${secondsLeft}s", color = Ink, fontWeight = FontWeight.Bold, fontSize = 32.sp, modifier = Modifier.padding(top = 5.dp))
+                            Text(String.format(Locale.US, "%02d:%02d", secondsLeft / 60, secondsLeft % 60), color = Ink, fontWeight = FontWeight.Bold, fontSize = 32.sp, modifier = Modifier.padding(top = 5.dp))
                         }
                     }
                     Text("This reflection will be saved under ${selectedHabitId?.let { id -> habits.firstOrNull { it.id == id }?.name } ?: "Global · all habits"} on this device.", color = Muted, style = MaterialTheme.typography.labelSmall)
@@ -320,7 +320,7 @@ private fun SessionEndDialog(habits: List<HabitEntity>, onCancel: () -> Unit, on
         },
         confirmButton = {
             TextButton(onClick = { if (breathing) onCancel() else breathing = true }, enabled = breathing || feeling.isNotBlank()) {
-                Text(if (breathing) "Cancel pause" else "Start 15-second pause")
+                Text(if (breathing) "Cancel pause" else "Start 1-minute pause")
             }
         },
         dismissButton = { TextButton(onClick = onCancel) { Text(if (breathing) "Keep session active" else "Not now") } }

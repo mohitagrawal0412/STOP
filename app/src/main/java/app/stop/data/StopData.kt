@@ -154,6 +154,7 @@ class StopRepository(private val dao: StopDao) {
     suspend fun setFavourite(id: String, favourite: Boolean) = dao.setFavourite(id, favourite)
     suspend fun assignCollection(id: String, collectionId: String?) = dao.assignCollection(id, collectionId)
     suspend fun deleteMedia(id: String) = dao.deleteMedia(id)
+    suspend fun saveSessionReflection(feeling: String, habitId: String?) = dao.insertSessionReflection(SessionReflectionEntity(feeling = feeling.trim(), habitId = habitId))
     suspend fun saveBlockedApp(item: BlockedAppEntity) = dao.saveBlockedApp(item)
     suspend fun startSession(item: CommitmentSessionEntity) = dao.saveSession(item)
     suspend fun endSession(reflection: String? = null, habitId: String? = null) = dao.finishSession(reflection, habitId, System.currentTimeMillis())
