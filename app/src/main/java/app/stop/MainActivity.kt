@@ -123,16 +123,18 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
     val selectedApps by model.selectedBlockedApps.collectAsState()
     val activeSession by model.activeSession.collectAsState()
     val sessionReflections by model.sessionReflections.collectAsState()
+    val activeHabits = habits.filter { it.enabled }
     var tab by remember { mutableStateOf(if (openIntervention) "Today" else "Today") }
     var selectedHabit by remember { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<String?>(null) }
+    var editingHabit by remember { mutableStateOf<HabitEntity?>(null) }
     var intervention by remember { mutableStateOf(openIntervention) }
     var attempt by remember { mutableIntStateOf(if (openIntervention) 1 else 0) }
     var blockingEnabled by remember { mutableStateOf(accessibilityServiceEnabled(context)) }
     LaunchedEffect(tab) { if (tab == "Block") while (true) { blockingEnabled = accessibilityServiceEnabled(context); delay(1_000) } }
-    val habitName = habits.firstOrNull { it.id == selectedHabit }?.name ?: habits.firstOrNull()?.name
+    val habitName = activeHabits.firstOrNull { it.id == selectedHabit }?.name ?: activeHabits.firstOrNull()?.name
     val currentStage = if (attempt >= 5) "FUTURE_SELF" else if (attempt >= 3) "REFLECTIVE" else "GENTLE"
-    val activeHabitId = selectedHabit ?: habits.firstOrNull()?.id
+    val activeHabitId = activeHabits.firstOrNull { it.id == selectedHabit }?.id ?: activeHabits.firstOrNull()?.id
     val currentWhy = whys.firstOrNull { it.stage == currentStage && it.habitId == activeHabitId }
         ?: whys.firstOrNull { it.stage == currentStage && it.habitId == null }
         ?: whys.firstOrNull { it.stage == currentStage }
@@ -164,11 +166,11 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
                         open(intent)
                     })
             } else when (tab) {
-                "Today" -> TodayScreen(habits, selectedHabit, habitName, activities.size, whys.size, supporters.size,
+                "Today" -> TodayScreen(activeHabits, selectedHabit, habitName, activities.size, whys.size, supporters.size,
                     onSelectHabit = { selectedHabit = it }, onCheckIn = { attempt++; intervention = true },
-                    onManage = { dialog = it }, onAdd = { dialog = it })
+                    onManage = { dialog = it }, onAdd = { dialog = it }, onManageCategories = { dialog = "categories" })
                 "Block" -> BlockScreen(
-                    apps = remember(context) { launchableApps(context) }, selected = selectedApps, habits = habits,
+                    apps = remember(context) { launchableApps(context) }, selected = selectedApps, habits = activeHabits, reflectionCategories = habits,
                     session = activeSession, reflections = sessionReflections, context = context, accessibilityEnabled = blockingEnabled,
                     onToggleApp = { app, enabled -> model.setBlockedApp(app.packageName, app.label, enabled) },
                     onStart = { model.startSession(SessionClock.newOneHourSession(context)) },
@@ -190,7 +192,9 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
     }
     when (dialog) {
         "habit" -> InputDialog("Add a habit", "What would you like support with?", "e.g. social media", listOf("Digital", "Physical", "Custom"), { name, kind -> model.addHabit(name, kind.uppercase()); dialog = null }, { dialog = null })
-        "why" -> MotivationDialog(habits, onDismiss = { dialog = null }, onSave = { text, stage, habitId -> model.addWhy(text, stage, habitId); dialog = null })
+        "categories" -> HabitCategoriesDialog(habits, onAdd = { dialog = "habit" }, onEdit = { editingHabit = it; dialog = "editCategory" }, onSetEnabled = model::setHabitEnabled, onDismiss = { dialog = null })
+        "editCategory" -> editingHabit?.let { item -> HabitCategoryEditDialog(item, onDismiss = { editingHabit = null; dialog = "categories" }, onSave = { name, kind -> model.updateHabit(item, name, kind); editingHabit = null; dialog = "categories" }) }
+        "why" -> MotivationDialog(activeHabits, onDismiss = { dialog = null }, onSave = { text, stage, habitId -> model.addWhy(text, stage, habitId); dialog = null })
         "activity" -> InputDialog("Add an alternative", "A small option for when an urge shows up.", "Take a short walk", listOf("Priority", "Enjoyment", "Quick activity", "Healthy habit"), { title, category -> model.addActivity(title, category.uppercase().replace(" ", "_"), null); dialog = null }, { dialog = null })
         "supporter" -> SupporterDialog(onSave = { name, phone, message -> model.addSupporter(name, phone, message); dialog = null }, onDismiss = { dialog = null })
     }
@@ -198,7 +202,7 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
 
 @Composable
 private fun BlockScreen(
-    apps: List<LaunchableApp>, selected: List<BlockedAppEntity>, habits: List<HabitEntity>, session: CommitmentSessionEntity?, reflections: List<SessionReflectionEntity>, context: Context,
+    apps: List<LaunchableApp>, selected: List<BlockedAppEntity>, habits: List<HabitEntity>, reflectionCategories: List<HabitEntity>, session: CommitmentSessionEntity?, reflections: List<SessionReflectionEntity>, context: Context,
     accessibilityEnabled: Boolean, onToggleApp: (LaunchableApp, Boolean) -> Unit,
     onStart: () -> Unit, onEnd: (String?, String?) -> Unit, onEnableAccessibility: () -> Unit
 ) {
@@ -256,7 +260,7 @@ private fun BlockScreen(
         endDialog = false
         onEnd(feeling, habitId)
     })
-    if (reflectionsOpen) ReflectionsDialog(reflections, habits, onDismiss = { reflectionsOpen = false })
+    if (reflectionsOpen) ReflectionsDialog(reflections, reflectionCategories, onDismiss = { reflectionsOpen = false })
 }
 
 @Composable
@@ -366,7 +370,7 @@ private fun ReflectionsDialog(reflections: List<SessionReflectionEntity>, habits
 }
 
 @Composable
-private fun TodayScreen(habits: List<HabitEntity>, selected: String?, habitName: String?, activityCount: Int, whyCount: Int, supporterCount: Int, onSelectHabit: (String) -> Unit, onCheckIn: () -> Unit, onManage: (String) -> Unit, onAdd: (String) -> Unit) {
+private fun TodayScreen(habits: List<HabitEntity>, selected: String?, habitName: String?, activityCount: Int, whyCount: Int, supporterCount: Int, onSelectHabit: (String) -> Unit, onCheckIn: () -> Unit, onManage: (String) -> Unit, onAdd: (String) -> Unit, onManageCategories: () -> Unit) {
     var picker by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Spacer(Modifier.height(34.dp))
@@ -382,6 +386,7 @@ private fun TodayScreen(habits: List<HabitEntity>, selected: String?, habitName:
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = { onAdd("habit") }) { Text("Add a habit") }
         }
+        TextButton(onClick = onManageCategories, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) { Text("Manage categories", color = Green) }
         Button(onClick = onCheckIn, enabled = habitName != null, modifier = Modifier.fillMaxWidth().height(58.dp), shape = RoundedCornerShape(18.dp)) { Text("I’m feeling tempted", fontSize = 16.sp) }
         Spacer(Modifier.height(24.dp))
         Text("YOUR SUPPORT KIT", color = Muted, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.5.sp)
@@ -395,6 +400,68 @@ private fun TodayScreen(habits: List<HabitEntity>, selected: String?, habitName:
         Text("STOP supports your choices. It does not replace professional care.", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(bottom = 12.dp))
     }
     if (picker) AlertDialog(onDismissRequest = { picker = false }, title = { Text("Choose a habit") }, text = { Column { habits.forEach { TextButton(onClick = { onSelectHabit(it.id); picker = false }) { Text(it.name) } }; TextButton(onClick = { picker = false; onAdd("habit") }) { Text("+ Add a habit") } } }, confirmButton = { TextButton(onClick = { picker = false }) { Text("Done") } })
+}
+
+@Composable
+private fun HabitCategoriesDialog(
+    habits: List<HabitEntity>,
+    onAdd: () -> Unit,
+    onEdit: (HabitEntity) -> Unit,
+    onSetEnabled: (String, Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Manage categories") },
+        text = {
+            Column {
+                Text("Rename a category or archive it when you no longer need it. Archived categories stay attached to past reflections.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = onAdd, contentPadding = PaddingValues(horizontal = 0.dp)) { Text("+ Add category") }
+                if (habits.isEmpty()) Text("No categories yet.", color = Muted, modifier = Modifier.padding(vertical = 8.dp))
+                else LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(habits, key = { it.id }) { habit ->
+                        Surface(color = if (habit.enabled) Pale else Paper, shape = RoundedCornerShape(12.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Text(habit.name, color = Ink, fontWeight = FontWeight.Medium)
+                                Text("${habit.kind.lowercase().replaceFirstChar(Char::uppercase)}${if (habit.enabled) "" else " · Archived"}", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = { onEdit(habit) }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("Edit") }
+                                    TextButton(onClick = { onSetEnabled(habit.id, !habit.enabled) }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text(if (habit.enabled) "Archive" else "Restore") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } }
+    )
+}
+
+@Composable
+private fun HabitCategoryEditDialog(item: HabitEntity, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+    var name by remember(item.id) { mutableStateOf(item.name) }
+    var kind by remember(item.id) { mutableStateOf(item.kind) }
+    var kindMenu by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit category") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Category name") }, singleLine = true)
+                Box {
+                    OutlinedButton(onClick = { kindMenu = true }) { Text("Type · ${kind.lowercase().replaceFirstChar(Char::uppercase)}") }
+                    DropdownMenu(expanded = kindMenu, onDismissRequest = { kindMenu = false }) {
+                        listOf("DIGITAL", "PHYSICAL", "CUSTOM").forEach { option ->
+                            DropdownMenuItem(text = { Text(option.lowercase().replaceFirstChar(Char::uppercase)) }, onClick = { kind = option; kindMenu = false })
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(name.trim(), kind) }, enabled = name.isNotBlank()) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable private fun FeatureCard(symbol: String, title: String, detail: String, onClick: () -> Unit) {
