@@ -17,6 +17,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -161,7 +163,10 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 22.dp)) {
             Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("STOP", color = Green, fontWeight = FontWeight.Bold, letterSpacing = 3.sp, fontSize = 13.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Image(painter = painterResource(R.drawable.ic_launcher_foreground), contentDescription = "STOP icon", modifier = Modifier.size(30.dp))
+                    Text("STOP", color = Green, fontWeight = FontWeight.Bold, letterSpacing = 3.sp, fontSize = 13.sp)
+                }
                 Text("Private · On this device", color = Muted, style = MaterialTheme.typography.labelSmall)
             }
             if (intervention) {

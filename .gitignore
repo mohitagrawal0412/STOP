@@ -5,4 +5,6 @@ local.properties
 **/build/
 *.iml
 captures/
+release-signing/
+release-signing.properties
 .DS_Store
