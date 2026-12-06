@@ -23,6 +23,8 @@ class StopViewModel(private val repository: StopRepository) : ViewModel() {
     val activeSession = repository.activeSession.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val sessionReflections = repository.sessionReflections.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     fun addHabit(name: String, type: String) = viewModelScope.launch { if (name.isNotBlank()) repository.addHabit(name, type) }
+    fun updateHabit(item: app.stop.data.HabitEntity, name: String, type: String) = viewModelScope.launch { if (name.isNotBlank()) repository.updateHabit(item, name, type) }
+    fun setHabitEnabled(id: String, enabled: Boolean) = viewModelScope.launch { repository.setHabitEnabled(id, enabled) }
     fun addWhy(text: String, stage: String, habitId: String?) = viewModelScope.launch { if (text.isNotBlank()) repository.addWhy(text, stage, habitId) }
     fun addActivity(title: String, category: String, minutes: Int?) = viewModelScope.launch { if (title.isNotBlank()) repository.addActivity(title, category, minutes) }
     fun addSupporter(name: String, phone: String, message: String) = viewModelScope.launch { if (name.isNotBlank() && phone.isNotBlank()) repository.addSupporter(name, phone, message) }
