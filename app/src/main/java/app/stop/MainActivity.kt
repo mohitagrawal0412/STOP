@@ -50,7 +50,9 @@ import app.stop.service.session.SessionClock
 import app.stop.ui.StopViewModel
 import com.google.common.util.concurrent.MoreExecutors
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.text.DateFormat
 import java.util.Date
@@ -124,6 +126,8 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
     val activeSession by model.activeSession.collectAsState()
     val sessionReflections by model.sessionReflections.collectAsState()
     val activeHabits = habits.filter { it.enabled }
+    var installedApps by remember { mutableStateOf<List<LaunchableApp>>(emptyList()) }
+    var installedAppsLoaded by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(if (openIntervention) "Today" else "Today") }
     var selectedHabit by remember { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<String?>(null) }
@@ -131,6 +135,10 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
     var intervention by remember { mutableStateOf(openIntervention) }
     var attempt by remember { mutableIntStateOf(if (openIntervention) 1 else 0) }
     var blockingEnabled by remember { mutableStateOf(accessibilityServiceEnabled(context)) }
+    LaunchedEffect(context) {
+        installedApps = withContext(Dispatchers.IO) { launchableApps(context) }
+        installedAppsLoaded = true
+    }
     LaunchedEffect(tab) { if (tab == "Block") while (true) { blockingEnabled = accessibilityServiceEnabled(context); delay(1_000) } }
     val habitName = activeHabits.firstOrNull { it.id == selectedHabit }?.name ?: activeHabits.firstOrNull()?.name
     val currentStage = if (attempt >= 5) "FUTURE_SELF" else if (attempt >= 3) "REFLECTIVE" else "GENTLE"
@@ -170,7 +178,7 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
                     onSelectHabit = { selectedHabit = it }, onCheckIn = { attempt++; intervention = true },
                     onManage = { dialog = it }, onAdd = { dialog = it }, onManageCategories = { dialog = "categories" })
                 "Block" -> BlockScreen(
-                    apps = remember(context) { launchableApps(context) }, selected = selectedApps, habits = activeHabits, reflectionCategories = habits,
+                    apps = installedApps, appsLoading = !installedAppsLoaded, selected = selectedApps, habits = activeHabits, reflectionCategories = habits,
                     session = activeSession, reflections = sessionReflections, context = context, accessibilityEnabled = blockingEnabled,
                     onToggleApp = { app, enabled -> model.setBlockedApp(app.packageName, app.label, enabled) },
                     onStart = { model.startSession(SessionClock.newOneHourSession(context)) },
@@ -202,7 +210,7 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
 
 @Composable
 private fun BlockScreen(
-    apps: List<LaunchableApp>, selected: List<BlockedAppEntity>, habits: List<HabitEntity>, reflectionCategories: List<HabitEntity>, session: CommitmentSessionEntity?, reflections: List<SessionReflectionEntity>, context: Context,
+    apps: List<LaunchableApp>, appsLoading: Boolean, selected: List<BlockedAppEntity>, habits: List<HabitEntity>, reflectionCategories: List<HabitEntity>, session: CommitmentSessionEntity?, reflections: List<SessionReflectionEntity>, context: Context,
     accessibilityEnabled: Boolean, onToggleApp: (LaunchableApp, Boolean) -> Unit,
     onStart: () -> Unit, onEnd: (String?, String?) -> Unit, onEnableAccessibility: () -> Unit
 ) {
@@ -244,7 +252,11 @@ private fun BlockScreen(
             Text("${selectedPackages.size} selected · Session length: 1 hour", color = Ink, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp, bottom = 7.dp))
             Button(onClick = onStart, enabled = accessibilityEnabled && selectedPackages.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) { Text("Start one-hour session") }
         }
-        if (apps.isEmpty()) EmptyMessage("No launchable apps were found. Check your launcher app permissions and try again.")
+        if (appsLoading) Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Green)
+            Text("Loading installed apps…", color = Muted, modifier = Modifier.padding(start = 10.dp))
+        }
+        else if (apps.isEmpty()) EmptyMessage("No launchable apps were found. Check your launcher app permissions and try again.")
         else LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             items(apps, key = { it.packageName }) { app ->
                 val checked = app.packageName in selectedPackages
