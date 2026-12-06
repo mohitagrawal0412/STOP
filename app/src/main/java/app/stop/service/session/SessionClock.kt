@@ -7,20 +7,24 @@ import app.stop.data.CommitmentSessionEntity
 import kotlin.math.min
 
 object SessionClock {
-    const val ONE_HOUR = 60L * 60L * 1000L
+    const val HOUR_MILLIS = 60L * 60L * 1000L
+    const val MIN_HOURS = 1
+    const val MAX_HOURS = 8
 
     fun bootCount(context: Context): Int = runCatching {
         Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT)
     }.getOrDefault(-1)
 
-    fun newOneHourSession(context: Context, nowWall: Long = System.currentTimeMillis(), nowElapsed: Long = SystemClock.elapsedRealtime()) =
-        CommitmentSessionEntity(
+    fun newSession(context: Context, durationHours: Int, nowWall: Long = System.currentTimeMillis(), nowElapsed: Long = SystemClock.elapsedRealtime()): CommitmentSessionEntity {
+        val durationMillis = durationHours.coerceIn(MIN_HOURS, MAX_HOURS) * HOUR_MILLIS
+        return CommitmentSessionEntity(
             startedAtMillis = nowWall,
-            expiresAtMillis = nowWall + ONE_HOUR,
+            expiresAtMillis = nowWall + durationMillis,
             startedElapsedMillis = nowElapsed,
-            durationMillis = ONE_HOUR,
+            durationMillis = durationMillis,
             bootCount = bootCount(context)
         )
+    }
 
     fun remainingMillis(context: Context, session: CommitmentSessionEntity, nowWall: Long = System.currentTimeMillis(), nowElapsed: Long = SystemClock.elapsedRealtime()): Long {
         if (session.durationMillis <= 0L) return 0L

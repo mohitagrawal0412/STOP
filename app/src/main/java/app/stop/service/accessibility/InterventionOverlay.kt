@@ -25,7 +25,7 @@ internal class InterventionOverlay(private val context: Context, private val win
         }
         val mark = label("STOP", 14, Color.rgb(80, 107, 89), true).apply { letterSpacing = 0.16f }
         val title = label("Pause for a moment", 30, Color.rgb(32, 37, 33), true)
-        val body = label("You chose a one-hour pause from $appLabel. What would help you right now?", 18, Color.rgb(91, 101, 93), false)
+        val body = label("You chose an app pause from $appLabel. What would help you right now?", 18, Color.rgb(91, 101, 93), false)
         val pause = Button(context).apply {
             text = "Open my STOP support"
             setTextColor(Color.WHITE)
