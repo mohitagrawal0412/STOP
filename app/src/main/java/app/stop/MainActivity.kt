@@ -181,7 +181,7 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
                     apps = installedApps, appsLoading = !installedAppsLoaded, selected = selectedApps, habits = activeHabits, reflectionCategories = habits,
                     session = activeSession, reflections = sessionReflections, context = context, accessibilityEnabled = blockingEnabled,
                     onToggleApp = { app, enabled -> model.setBlockedApp(app.packageName, app.label, enabled) },
-                    onStart = { model.startSession(SessionClock.newOneHourSession(context)) },
+                    onStart = { hours -> model.startSession(SessionClock.newSession(context, hours)) },
                     onEnd = { feeling, habitId -> model.endSession(feeling, habitId) },
                     onEnableAccessibility = { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 )
@@ -212,10 +212,11 @@ private fun StopApp(model: StopViewModel, openIntervention: Boolean, open: (Inte
 private fun BlockScreen(
     apps: List<LaunchableApp>, appsLoading: Boolean, selected: List<BlockedAppEntity>, habits: List<HabitEntity>, reflectionCategories: List<HabitEntity>, session: CommitmentSessionEntity?, reflections: List<SessionReflectionEntity>, context: Context,
     accessibilityEnabled: Boolean, onToggleApp: (LaunchableApp, Boolean) -> Unit,
-    onStart: () -> Unit, onEnd: (String?, String?) -> Unit, onEnableAccessibility: () -> Unit
+    onStart: (Int) -> Unit, onEnd: (String?, String?) -> Unit, onEnableAccessibility: () -> Unit
 ) {
     var endDialog by remember { mutableStateOf(false) }
     var reflectionsOpen by remember { mutableStateOf(false) }
+    var selectedDurationHours by remember { mutableIntStateOf(1) }
     var remaining by remember(session) { mutableLongStateOf(session?.let { SessionClock.remainingMillis(context, it) } ?: 0L) }
     LaunchedEffect(session) {
         if (session != null) {
@@ -228,7 +229,7 @@ private fun BlockScreen(
     }
     val selectedPackages = selected.mapTo(mutableSetOf()) { it.packageName }
     Column(Modifier.fillMaxSize()) {
-        PageHeader("Block apps", "Set a voluntary one-hour pause from apps you choose.")
+        PageHeader("Block apps", "Choose a voluntary pause from 1 to 8 hours.")
         TextButton(onClick = { reflectionsOpen = true }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)) {
             Text("My reflections · ${reflections.size}", color = Green)
         }
@@ -244,13 +245,19 @@ private fun BlockScreen(
             }
         }
         if (session != null && remaining > 0L) {
-            Text("ONE-HOUR SESSION ACTIVE", color = Green, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.3.sp)
+            val sessionHours = (session.durationMillis / SessionClock.HOUR_MILLIS).toInt().coerceIn(1, 8)
+            Text("${sessionHours}-HOUR SESSION ACTIVE", color = Green, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.3.sp)
             Text("${String.format(Locale.US, "%02d:%02d", remaining / 60_000, (remaining / 1_000) % 60)} remaining", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
             OutlinedButton(onClick = { endDialog = true }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) { Text("End session") }
         } else {
             Text("CHOOSE APPS", color = Muted, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.3.sp)
-            Text("${selectedPackages.size} selected · Session length: 1 hour", color = Ink, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp, bottom = 7.dp))
-            Button(onClick = onStart, enabled = accessibilityEnabled && selectedPackages.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) { Text("Start one-hour session") }
+            Text("${selectedPackages.size} selected · Session length: $selectedDurationHours ${if (selectedDurationHours == 1) "hour" else "hours"}", color = Ink, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp, bottom = 7.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                items((1..8).toList()) { hours ->
+                    FilterChip(selected = selectedDurationHours == hours, onClick = { selectedDurationHours = hours }, label = { Text("${hours}h") })
+                }
+            }
+            Button(onClick = { onStart(selectedDurationHours) }, enabled = accessibilityEnabled && selectedPackages.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) { Text("Start $selectedDurationHours ${if (selectedDurationHours == 1) "hour" else "hours"} session") }
         }
         if (appsLoading) Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Green)

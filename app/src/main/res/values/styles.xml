@@ -1,4 +1,4 @@
 <resources>
-    <string name="accessibility_service_description">STOP checks app window changes only during a one-hour session you start. It shows a pause for apps you selected. STOP does not read screen text or prevent you from continuing.</string>
+    <string name="accessibility_service_description">STOP checks app window changes only during a session you start. You choose a duration from 1 to 8 hours. It shows a pause for apps you selected. STOP does not read screen text or prevent you from continuing.</string>
     <style name="Theme.Stop" parent="android:style/Theme.Material.Light.NoActionBar"><item name="android:fontFamily">sans</item><item name="android:statusBarColor">#F6F5F0</item><item name="android:navigationBarColor">#F6F5F0</item><item name="android:windowLightStatusBar">true</item></style>
 </resources>
