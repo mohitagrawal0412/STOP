@@ -399,7 +399,20 @@ private fun TodayScreen(habits: List<HabitEntity>, selected: String?, habitName:
         Spacer(Modifier.weight(1f))
         Text("STOP supports your choices. It does not replace professional care.", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(bottom = 12.dp))
     }
-    if (picker) AlertDialog(onDismissRequest = { picker = false }, title = { Text("Choose a habit") }, text = { Column { habits.forEach { TextButton(onClick = { onSelectHabit(it.id); picker = false }) { Text(it.name) } }; TextButton(onClick = { picker = false; onAdd("habit") }) { Text("+ Add a habit") } } }, confirmButton = { TextButton(onClick = { picker = false }) { Text("Done") } })
+    if (picker) AlertDialog(
+        onDismissRequest = { picker = false },
+        title = { Text("Choose a temptation category") },
+        text = {
+            Column {
+                habits.forEach { habit ->
+                    TextButton(onClick = { onSelectHabit(habit.id); picker = false }) { Text(habit.name) }
+                }
+                TextButton(onClick = { picker = false; onAdd("habit") }) { Text("+ Add a category") }
+                TextButton(onClick = { picker = false; onManageCategories() }) { Text("Edit categories") }
+            }
+        },
+        confirmButton = { TextButton(onClick = { picker = false }) { Text("Done") } }
+    )
 }
 
 @Composable
